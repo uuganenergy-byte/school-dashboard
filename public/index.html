@@ -93,13 +93,7 @@
     <div id="schedTableBox" style="overflow-x: auto;"></div>
   </div>
 
-  <!-- 2-р эгнээ (Багана 2): Багш нар (багшийн бүртгэлээс автоматаар гарна) -->
-  <div class="box box-bagsh">
-    <div class="box-title">👨‍🏫 Багшийн мэдээлэл</div>
-    <div id="teacherList"></div>
-  </div>
-
-  <!-- 2-р эгнээ (Багана 3): Ангийн зураг -->
+  <!-- 4-р эгнээ (Багана 1, Хичээлийн хуваарийн доор): Ангийн зураг -->
   <div class="box box-zurguud">
     <div class="box-title">📷 Ангийн зураг</div>
     <div class="btn-group">
@@ -117,7 +111,7 @@
     </div>
   </div>
 
-  <!-- 2-р эгнээ (Багана 3, Ангийн зургийн доор): 3D Харагдац -->
+  <!-- 5-р эгнээ (Багана 1, Ангийн зургийн доор): 3D Харагдац -->
   <div class="box box-model3d">
     <div class="box-title">🧊 3D Харагдац</div>
     <model-viewer
@@ -129,6 +123,47 @@
       exposure="1.2">
     </model-viewer>
   </div>
+
+  <!-- 2-р эгнээ (Багана 2): Багш нар + яг доор нь Өнөөдрийн ирц -->
+  <div class="col-bagsh-irts">
+    <div class="box box-bagsh">
+      <div class="box-title">👨‍🏫 Багшийн мэдээлэл</div>
+      <div id="teacherList"></div>
+    </div>
+
+    <div class="box box-irts">
+      <div class="box-title att-title">
+        <span>📋 Өнөөдрийн ирц <small id="attDate"></small></span>
+        <a href="/irts.html" target="_blank" class="att-link">✏️ Ирц оруулах</a>
+      </div>
+      <div id="attendanceBody"><div class="att-empty">Ачаалж байна...</div></div>
+    </div>
+  </div>
+
+  <!-- 2-р эгнээ (Багана 3): Календар + Цаг агаар / агаарын чанар -->
+  <div class="col-cal-weather">
+    <div class="box box-calendar">
+      <div class="box-title">📅 Календар</div>
+      <div class="cal-now">
+        <div class="cal-time" id="calTime">--:--:--</div>
+        <div class="cal-date" id="calDate"></div>
+      </div>
+      <div class="cal-nav">
+        <button type="button" class="cal-btn" onclick="calMove(-1)" title="Өмнөх сар">‹</button>
+        <div class="cal-month" id="calMonthTitle"></div>
+        <button type="button" class="cal-btn" onclick="calMove(1)" title="Дараах сар">›</button>
+        <button type="button" class="cal-btn cal-today" onclick="calToday()">Өнөөдөр</button>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+      <div class="cal-notes" id="calNotes"></div>
+    </div>
+
+    <div class="box box-weather">
+      <div class="box-title">🌤️ Цаг агаар · Агаарын чанар</div>
+      <div id="weatherBody"><div class="att-empty">Ачаалж байна...</div></div>
+    </div>
+  </div>
+
 </div>
 
 

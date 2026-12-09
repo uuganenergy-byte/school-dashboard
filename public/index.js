@@ -1886,3 +1886,254 @@ document.addEventListener('click', function (e) {
   const b = e.target.closest('#kherlenView .sv-menu-btn[data-kmap]');
   if (b) setKherlenMap(b.dataset.kmap);
 });
+
+
+// =====================================================================
+// 📋 ӨНӨӨДРИЙН ИРЦ — жижүүр багш гар утаснаасаа (/irts.html) оруулсан мэдээллийг 5 секунд тутам шинэчилнэ
+// =====================================================================
+let attSig = '';
+
+function attActiveShift(now) {
+  return (now.getHours() * 60 + now.getMinutes()) < (13 * 60 + 30) ? 1 : 2;
+}
+
+async function fetchAttendance() {
+  try {
+    const r = await fetch('/api/attendance/today', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    const active = attActiveShift(new Date());
+    const sig = d.date + '|' + active + '|' + JSON.stringify(d.day);
+    if (sig === attSig) return;
+    attSig = sig;
+    renderAttendance(d, active);
+  } catch (e) { /* сүлжээний алдааг үл тоомсорлоно */ }
+}
+
+function renderAttendance(d, active) {
+  const box = document.getElementById('attendanceBody');
+  if (!box) return;
+  const dt = document.getElementById('attDate');
+  if (dt) dt.textContent = String(d.date || '').replace(/-/g, '.');
+  const order = active === 1 ? [1, 2] : [2, 1];
+  box.innerHTML = order.map(s => attShiftHtml(s, d, s === active)).join('');
+}
+
+function attShiftHtml(s, d, isActive) {
+  const labels = (d.classes && d.classes[s]) || [];
+  const sh = d.day && d.day[s];
+  const rows = (sh && sh.rows) || {};
+  let total = 0, sick = 0, leave = 0, abs = 0, n = 0;
+  const absent = [], missing = [];
+
+  labels.forEach(l => {
+    const r = rows[l];
+    if (!r) { missing.push(l); return; }
+    n++;
+    total += r.total; sick += r.sick; leave += r.leave; abs += r.abs;
+    if (r.sick + r.leave + r.abs > 0) absent.push({ l, r });
+  });
+
+  const head = `<div class="att-head"><b>${s}-р ээлж</b><span>${n}/${labels.length} анги оруулсан${sh && sh.by ? ' · ' + escapeHtml(sh.by) : ''}${sh && sh.at ? ' · ' + new Date(sh.at).toTimeString().slice(0, 5) : ''}</span></div>`;
+  const cls = `att-shift${isActive ? ' att-active' : ''}`;
+
+  if (!n) {
+    return `<div class="${cls}">${head}<div class="att-empty">Ирц оруулаагүй байна</div></div>`;
+  }
+
+  const away = sick + leave + abs;
+  const came = total - away;
+  const pct = total ? (came / total * 100).toFixed(1) : '0';
+
+  const absHtml = absent.map(({ l, r }) => {
+    const parts = [];
+    if (r.sick) parts.push('өвч ' + r.sick);
+    if (r.leave) parts.push('чөл ' + r.leave);
+    if (r.abs) parts.push('тас ' + r.abs);
+    const names = [];
+    if (r.absNames) names.push('Тасалсан: ' + escapeHtml(r.absNames));
+    if (r.lateNames) names.push('Хоцорсон: ' + escapeHtml(r.lateNames));
+    return `<div class="att-abs"><b>${escapeHtml(l)}</b> — ${parts.join(' · ')}${names.length ? `<small>${names.join(' · ')}</small>` : ''}</div>`;
+  }).join('');
+
+  const noteHtml = sh && sh.note ? `<div class="att-abs">📝 ${escapeHtml(sh.note)}</div>` : '';
+  const missHtml = missing.length ? `<div class="att-missing">Оруулаагүй: ${missing.map(escapeHtml).join(', ')}</div>` : '';
+
+  return `<div class="${cls}">${head}
+    <div class="att-big">${came} / ${total}<small>${pct}%</small></div>
+    <div class="att-stats">Өвчтэй <b>${sick}</b> · Чөлөөтэй <b>${leave}</b> · Тасалсан <b>${abs}</b></div>
+    ${absHtml}${noteHtml}${missHtml}</div>`;
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  fetchAttendance();
+  setInterval(fetchAttendance, 5000);
+});
+
+
+// =====================================================================
+// 📅 КАЛЕНДАР (сараар харагдана) + real time цаг
+// =====================================================================
+const CAL_DOW = ['Да', 'Мя', 'Лх', 'Пү', 'Ба', 'Бя', 'Ня'];
+const CAL_DOW_FULL = ['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба']; // getDay(): 0 = Ням
+// Тэмдэглэлт өдрүүд ("сар-өдөр"). Хүсвэл энд нэмж/засаж болно.
+const CAL_NOTABLE = {
+  '01-01': 'Шинэ жил',
+  '03-08': 'Олон улсын эмэгтэйчүүдийн өдөр',
+  '06-01': 'Эх, хүүхдийн баяр',
+  '07-11': 'Үндэсний их баяр наадам',
+  '11-26': 'Бүгд Найрамдах Улс тунхагласан өдөр',
+  '12-29': 'Үндэсний эрх чөлөөний өдөр'
+};
+let calY = new Date().getFullYear(), calM = new Date().getMonth(), calLastDay = '';
+
+function calPad(n) { return String(n).padStart(2, '0'); }
+
+function calRender() {
+  const grid = document.getElementById('calGrid');
+  if (!grid) return;
+  const now = new Date();
+  const startOffset = (new Date(calY, calM, 1).getDay() + 6) % 7;   // Даваагаас эхэлнэ
+  const dim = new Date(calY, calM + 1, 0).getDate();
+  let html = CAL_DOW.map((d, i) => `<div class="cal-h${i > 4 ? ' we' : ''}">${d}</div>`).join('');
+  for (let i = 0; i < startOffset; i++) html += '<div class="cal-c off"></div>';
+  const notes = [];
+  for (let d = 1; d <= dim; d++) {
+    const dow = (startOffset + d - 1) % 7;
+    const key = calPad(calM + 1) + '-' + calPad(d);
+    const isToday = d === now.getDate() && calM === now.getMonth() && calY === now.getFullYear();
+    const hol = CAL_NOTABLE[key];
+    if (hol) notes.push(`<b>${d}</b> — ${hol}`);
+    html += `<div class="cal-c${dow > 4 ? ' we' : ''}${hol ? ' hol' : ''}${isToday ? ' today' : ''}"${hol ? ` title="${hol}"` : ''}>${d}</div>`;
+  }
+  grid.innerHTML = html;
+  document.getElementById('calMonthTitle').textContent = `${calY} оны ${calM + 1}-р сар`;
+  document.getElementById('calNotes').innerHTML = notes.join(' · ');
+}
+
+function calMove(delta) {
+  calM += delta;
+  if (calM < 0) { calM = 11; calY--; }
+  if (calM > 11) { calM = 0; calY++; }
+  calRender();
+}
+function calToday() {
+  const n = new Date();
+  calY = n.getFullYear(); calM = n.getMonth();
+  calRender();
+}
+
+function calTick() {
+  const t = document.getElementById('calTime');
+  if (!t) return;
+  const n = new Date();
+  t.textContent = n.toTimeString().slice(0, 8);
+  const dayKey = `${n.getFullYear()}.${calPad(n.getMonth() + 1)}.${calPad(n.getDate())}`;
+  if (dayKey !== calLastDay) {
+    calLastDay = dayKey;
+    document.getElementById('calDate').textContent = `${dayKey} · ${CAL_DOW_FULL[n.getDay()]} гараг`;
+    calRender();   // шөнө дунд өдөр солигдоход өнөөдрийг шинэчилнэ
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  calTick();
+  setInterval(calTick, 1000);
+});
+
+// =====================================================================
+// 🌤️ ЦАГ АГААР + АГААРЫН ЧАНАР — Хэнтий аймаг, Хэрлэн сум (Чингис хот, Өндөрхаан)
+// Эх сурвалж: Open-Meteo (API түлхүүр шаардахгүй, үнэгүй)
+// =====================================================================
+const WX_LAT = 47.3167, WX_LON = 110.65;
+const WX_REFRESH_MS = 10 * 60 * 1000;
+
+function wxInfo(code, isDay) {
+  if (code === 0) return isDay === 0 ? ['🌙', 'Цэлмэг'] : ['☀️', 'Цэлмэг'];
+  if (code === 1) return ['🌤️', 'Голдуу цэлмэг'];
+  if (code === 2) return ['⛅', 'Багавтар үүлтэй'];
+  if (code === 3) return ['☁️', 'Үүлэрхэг'];
+  if (code === 45 || code === 48) return ['🌫️', 'Манантай'];
+  if (code >= 51 && code <= 57) return ['🌦️', 'Шиврээ бороо'];
+  if (code >= 61 && code <= 67) return ['🌧️', 'Бороотой'];
+  if (code >= 71 && code <= 77) return ['❄️', 'Цастай'];
+  if (code >= 80 && code <= 82) return ['🌧️', 'Аадар бороо'];
+  if (code === 85 || code === 86) return ['🌨️', 'Цасан шуурга'];
+  if (code >= 95) return ['⛈️', 'Аянга цахилгаантай'];
+  return ['🌡️', '—'];
+}
+
+// АНУ-ын AQI шкал
+function aqiInfo(v) {
+  if (v == null) return ['#475569', '—'];
+  if (v <= 50) return ['#4ade80', 'Сайн'];
+  if (v <= 100) return ['#facc15', 'Дунд'];
+  if (v <= 150) return ['#fb923c', 'Мэдрэмтгий хүмүүст муу'];
+  if (v <= 200) return ['#f87171', 'Муу'];
+  if (v <= 300) return ['#c084fc', 'Маш муу'];
+  return ['#be123c', 'Аюултай'];
+}
+
+async function fetchWeather() {
+  const body = document.getElementById('weatherBody');
+  if (!body) return;
+  const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${WX_LAT}&longitude=${WX_LON}`
+    + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day`
+    + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max`
+    + `&wind_speed_unit=ms&timezone=Asia%2FUlaanbaatar&forecast_days=4`;
+  const aUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${WX_LAT}&longitude=${WX_LON}`
+    + `&current=us_aqi,pm2_5,pm10&timezone=Asia%2FUlaanbaatar`;
+
+  const [w, a] = await Promise.allSettled([
+    fetch(wUrl).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+    fetch(aUrl).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  ]);
+
+  if (w.status !== 'fulfilled' && a.status !== 'fulfilled') {
+    if (!body.dataset.ok) body.innerHTML = '<div class="att-empty">⚠ Цаг агаарын мэдээлэл авч чадсангүй (интернэт холболтыг шалгана уу)</div>';
+    setTimeout(fetchWeather, 60 * 1000);   // 1 минутын дараа дахин оролдоно
+    return;
+  }
+
+  let html = `<div class="wx-loc">📍 Хэнтий аймаг, Хэрлэн сум <small>(Чингис хот · Өндөрхаан)</small></div>`;
+
+  if (w.status === 'fulfilled' && w.value.current) {
+    const c = w.value.current, dly = w.value.daily;
+    const [ico, desc] = wxInfo(c.weather_code, c.is_day);
+    html += `<div class="wx-now"><div class="wx-ico">${ico}</div>
+      <div class="wx-temp">${Math.round(c.temperature_2m)}°</div>
+      <div class="wx-desc">${desc}<small>Мэдрэгдэх ${Math.round(c.apparent_temperature)}° · Чийг ${Math.round(c.relative_humidity_2m)}%<br>Салхи ${Number(c.wind_speed_10m).toFixed(1)} м/с</small></div></div>`;
+    if (dly && dly.time) {
+      html += '<div class="wx-days">' + dly.time.map((t, i) => {
+        const [wi] = wxInfo(dly.weather_code[i], 1);
+        const [yy, mm, dd] = t.split('-').map(Number);
+        const label = i === 0 ? 'Өнөөдөр' : CAL_DOW_FULL[new Date(yy, mm - 1, dd).getDay()];
+        const pop = dly.precipitation_probability_max ? dly.precipitation_probability_max[i] : null;
+        return `<div class="wx-day"><b>${label}</b><span class="e">${wi}</span>
+          <span class="hi">${Math.round(dly.temperature_2m_max[i])}°</span> / <span class="lo">${Math.round(dly.temperature_2m_min[i])}°</span>
+          ${pop != null ? `<br>💧${pop}%` : ''}</div>`;
+      }).join('') + '</div>';
+    }
+  } else {
+    html += '<div class="att-empty">Цаг агаарын мэдээлэл түр авагдсангүй</div>';
+  }
+
+  if (a.status === 'fulfilled' && a.value.current && a.value.current.us_aqi != null) {
+    const c = a.value.current;
+    const [col, txt] = aqiInfo(c.us_aqi);
+    html += `<div class="wx-aqi" style="border-left-color:${col}"><b>🌫️ Агаарын чанар</b>
+      <span class="wx-aqi-n" style="color:${col}">AQI ${Math.round(c.us_aqi)}</span>${txt}
+      <small>PM2.5: ${c.pm2_5 != null ? Math.round(c.pm2_5) : '—'} · PM10: ${c.pm10 != null ? Math.round(c.pm10) : '—'} мкг/м³</small></div>`;
+  } else {
+    html += '<div class="wx-aqi"><b>🌫️ Агаарын чанар</b> — мэдээлэл түр авагдсангүй</div>';
+  }
+
+  html += `<div class="wx-foot">Шинэчилсэн ${new Date().toTimeString().slice(0, 5)} · Open-Meteo (загварчилсан мэдээлэл)</div>`;
+  body.innerHTML = html;
+  body.dataset.ok = '1';
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  fetchWeather();
+  setInterval(fetchWeather, WX_REFRESH_MS);
+});
